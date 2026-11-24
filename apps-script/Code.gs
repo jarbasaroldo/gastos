@@ -78,11 +78,20 @@ const SETOR_POR_NCM = {
   // Limpeza
   '3402': 'Limpeza', '3405': 'Limpeza', '3808': 'Limpeza', '2828': 'Limpeza', '5603': 'Limpeza', '6805': 'Limpeza',
   // Utilidades
+  // Farmácia (medicamentos, curativos, testes)
+  '30': 'Farmácia', '3822': 'Farmácia', '9018': 'Farmácia', '9025': 'Farmácia',
   '3923': 'Utilidades', '3924': 'Utilidades', '4202': 'Utilidades', '6305': 'Utilidades', '8506': 'Utilidades',
 };
 
 const PALAVRAS_IGNORADAS = { com: 1, sem: 1, para: 1, tipo: 1, und: 1, unidade: 1, pct: 1, pacote: 1 };
 const FREQUENCIAS = ['Semanal', 'Quinzenal', 'Mensal', 'Demanda'];
+
+/**
+ * Setores que sempre aparecem nas sugestões do app e podem ser usados pela tabela SETOR_POR_NCM,
+ * mesmo que ainda não existam na aba Modelo. Para criar um setor novo, acrescente o nome aqui
+ * (e, se quiser classificação automática pela nota, os prefixos de NCM em SETOR_POR_NCM).
+ */
+const SETORES_EXTRAS = ['Farmácia'];
 const FORMATO_VALOR = '0.00'; // exibe NN,NN numa planilha com localidade Brasil
 
 /* ============================== Instalação ============================== */
@@ -420,14 +429,15 @@ function criarLista_(frequencias) {
   const sh = abaLista_(ss);
   const L = layout_(ss);
   atribuirIds_(ss, sh);
-  const freqs = (frequencias || []).map(normFreq_).filter(Boolean);
+  // Vazio = Modelo inteiro. '' dentro da lista = itens sem periodicidade.
+  const freqs = (frequencias || []).map(f => normalizar_(chaveFreq_(f)));
   const porNome = {};
   lerItens_(ss, sh).forEach(i => (porNome[normalizar_(i.item)] = i));
 
   const novos = [];
   let reativados = 0;
   lerModelo_(ss)
-    .filter(m => !freqs.length || freqs.indexOf(m.frequencia) >= 0)
+    .filter(m => !freqs.length || freqs.indexOf(normalizar_(m.frequencia)) >= 0)
     .sort(porSetorItem_)
     .forEach(m => {
       const k = normalizar_(m.item);
@@ -535,6 +545,11 @@ function normFreq_(s) {
   return '';
 }
 
+/** Periodicidade agrupada: as 4 padrão reconhecidas por variações; as demais como estão na planilha. */
+function chaveFreq_(s) {
+  return normFreq_(s) || String(s === undefined || s === null ? '' : s).trim();
+}
+
 /** Lê a aba Modelo usando o layout detectado pelo cabeçalho. */
 function lerModelo_(ss) {
   const sh = acharAba_(ss, NOME.MODELO);
@@ -546,7 +561,7 @@ function lerModelo_(ss) {
     .map(r => ({
       item: String(get(r, L.item)).trim(),
       periodicidade: String(get(r, L.periodicidade) || '').trim(),
-      frequencia: normFreq_(get(r, L.periodicidade)),
+      frequencia: chaveFreq_(get(r, L.periodicidade)),
       setor: String(get(r, L.setor) || '').trim(),
       unidade: String(get(r, L.unidade) || '').trim(),
       quantidade: Number(get(r, L.quantidade)) || 1,
@@ -584,17 +599,30 @@ function identificarNoModelo_(it, modelo) {
   return null;
 }
 
+/**
+ * Total do Modelo, todas as periodicidades encontradas nele (com contagem; '' = sem periodicidade)
+ * e os setores conhecidos (Modelo + SETORES_EXTRAS).
+ */
 function resumoModelo_() {
   const itens = lerModelo_(ss_());
-  const cont = {};
+  const grupos = {}; // normalizado -> { nome, total }
+  FREQUENCIAS.forEach(f => (grupos[normalizar_(f)] = { nome: f, total: 0 }));
   const setores = {};
-  FREQUENCIAS.forEach(f => (cont[f] = 0));
+  SETORES_EXTRAS.forEach(s => (setores[normalizar_(s)] = s));
   itens.forEach(i => {
-    if (cont[i.frequencia] !== undefined) cont[i.frequencia]++;
-    if (i.setor) setores[i.setor] = true;
+    const k = normalizar_(i.frequencia);
+    (grupos[k] = grupos[k] || { nome: i.frequencia, total: 0 }).total++;
+    if (i.setor && !setores[normalizar_(i.setor)]) setores[normalizar_(i.setor)] = i.setor;
   });
-  return { total: itens.length, porFrequencia: cont,
-           setores: Object.keys(setores).sort((a, b) => a.localeCompare(b, 'pt-BR')) };
+  // Ordem: as 4 padrão, depois as outras em ordem alfabética, e "sem periodicidade" por último.
+  const padrao = FREQUENCIAS.map(f => grupos[normalizar_(f)]);
+  const outras = Object.keys(grupos).filter(k => k && padrao.indexOf(grupos[k]) < 0).map(k => grupos[k])
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const periodicidades = padrao.concat(outras, grupos[''] ? [grupos['']] : []);
+  const porFrequencia = {};
+  periodicidades.forEach(p => (porFrequencia[p.nome] = p.total));
+  return { total: itens.length, periodicidades: periodicidades, porFrequencia: porFrequencia,
+           setores: Object.keys(setores).map(k => setores[k]).sort((a, b) => a.localeCompare(b, 'pt-BR')) };
 }
 
 /* ===================== Casamento produto da nota ↔ item ================= */
@@ -703,7 +731,9 @@ function importar_(url, htmlManual) {
 
   // Setor pelo NCM (só existe quando a nota vem da tela completa, "Visualizar em Abas").
   const modelo = lerModelo_(ss);
-  const setoresModelo = modelo.map(m => m.setor).filter((s, i, a) => s && a.indexOf(s) === i);
+  // Modelo sem setores = vale qualquer setor da tabela; senão, os do Modelo mais os SETORES_EXTRAS.
+  let setoresModelo = modelo.map(m => m.setor).filter((s, i, a) => s && a.indexOf(s) === i);
+  if (setoresModelo.length) setoresModelo = setoresModelo.concat(SETORES_EXTRAS);
   // NCM → setor: o Modelo ensina primeiro; o histórico da aba Compras (mais recente) prevalece.
   const aprendido = {};
   modelo.forEach(m => { if (m.setor) m.ncms.forEach(n => (aprendido[n] = m.setor)); });

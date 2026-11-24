@@ -143,6 +143,7 @@ label.check input { width: 22px; height: 22px; min-height: 0; flex: none; accent
 .tag { font-size: .8em !important; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--borda); color: var(--suave); white-space: nowrap; }
 
 .lista .setor { width: 110px; flex: none; color: var(--suave); overflow-wrap: anywhere; }
+.lista input.setor { min-height: 38px; padding: 4px 6px; border-radius: 8px; color: inherit; }
 .lista .quant { display: flex; gap: 4px; flex: none; align-items: center; }
 .lista .quant select, .lista .quant input { min-height: 38px; padding: 4px 6px; border-radius: 8px; }
 .lista .quant select { width: 62px; }

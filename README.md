@@ -57,6 +57,12 @@ docs/                # SPA publicada no GitHub Pages
   formatação, largura de colunas e linha congelada. Se você mudar o Modelo, as abas novas seguem a mudança.
 - As colunas são localizadas pelo nome do cabeçalho, sem diferenciar acentos ou maiúsculas.
 - A periodicidade aceita `Semanal`, `Quinzenal`, `Mensal` ou `Demanda` (também "semanais", "sob demanda"…).
+  Qualquer outro valor (ex.: `Bimestral`, `Anual`) também vira uma opção em *Nova lista*, assim como
+  "Sem periodicidade" para itens com a coluna vazia.
+- **Setores novos**: basta usá-los na coluna `Setor` do Modelo (ou digitá-los no app). Para um setor
+  aparecer nas sugestões antes de existir no Modelo, acrescente o nome em `SETORES_EXTRAS` no `Code.gs`
+  (já vem com `Farmácia`); para a classificação automática pela nota, acrescente os prefixos de NCM em
+  `SETOR_POR_NCM`. Depois, publique uma nova versão da implantação.
 
 **`Lista`** — a lista de compras **única e compartilhada**, no formato do Modelo:
 - A coluna-chave (1ª coluna) guarda o ID de cada item. Não apague nem edite essa coluna. Itens digitados
@@ -98,7 +104,7 @@ o `Item` recebe o **nome do Modelo** (e o setor/periodicidade dele); senão, fic
      mais recente). Para corrigir, edite o `Setor` daquele item em `Compras`; as próximas compras com o
      mesmo NCM seguem a correção;
   2. **pela tabela de NCM** (`SETOR_POR_NCM` em `Code.gs`, ex.: `0401` leite → Lacticínio, `0402` leite em
-     pó → Matinal, `02` carnes → Açougue), usando só setores que existem no Modelo;
+     pó → Matinal, `02` carnes → Açougue), usando só setores que existem no Modelo ou em `SETORES_EXTRAS`;
   3. pelo item da Lista conciliado ou, se não houver, pelo item do Modelo com nome parecido.
 - `Periodicidade` vem do item da Lista conciliado ou do item do Modelo com nome parecido.
 - O setor pelo NCM também evita casamentos errados com a Lista: um produto cujo NCM indica "Lacticínio"
@@ -175,10 +181,11 @@ O site fica em `https://<seu-usuario>.github.io/gastos/`.
 ## Como usar
 
 - **Lista**: mostra a aba `Lista`, a mesma para todos os usuários, e se atualiza sozinha a cada 5 s.
-  Toque em *Nova lista* e marque as periodicidades do Modelo (semanais, quinzenais, mensais, demanda)
-  para incluir esses itens.
+  Toque em *Nova lista* e marque as periodicidades do Modelo (todas as que existem na
+  aba Modelo) para incluir esses itens.
   - As colunas são **Setor**, **Item** e **Quantidade**, em ordem alfabética de setor e depois de item.
-  - A coluna **Quantidade** é editável: tipo de unidade (`UN` ou `KG`) e o número.
+  - As colunas **Setor** e **Quantidade** são editáveis (setor com sugestões; unidade `UN`/`KG` e o número).
+  - Ao adicionar um item, todos os campos do formulário voltam ao padrão.
   - Adicione itens avulsos (setor e unidade opcionais), marque o que comprou e use *Remover itens
     comprados* para excluí-los da aba `Lista`.
 - **Escanear**: toque em *Ler QR Code da nota* e aponte para o QR do cupom. Ou cole o link.

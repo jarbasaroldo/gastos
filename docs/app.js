@@ -120,9 +120,9 @@ async function editar(aplicar, desfazer, chamada) {
 
 function renderLista() {
   const ul = $('#lista');
-  // Não redesenha enquanto o usuário digita uma quantidade (evita perder o foco).
+  // Não redesenha enquanto o usuário digita uma quantidade ou um setor (evita perder o foco).
   if (ul.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' &&
-      document.activeElement.type === 'number') return;
+      document.activeElement.type !== 'checkbox') return;
   ul.replaceChildren();
   const ord = [...itens].sort(porSetorItem);
   const pendentes = itens.filter(i => !i.comprado).length;
@@ -159,10 +159,17 @@ function renderLista() {
       : null;
     const tag = it.periodicidade ? el('span', { className: 'tag', textContent: it.periodicidade }) : null;
 
+    // Setor editável, com as mesmas sugestões do campo de adicionar item.
+    const setor = el('input', { className: 'setor', value: it.setor || '', placeholder: '—',
+                                title: 'Setor', autocomplete: 'off' });
+    setor.setAttribute('list', 'lista-setores');
+    setor.addEventListener('change', () => alterarSetor(it, setor.value));
+    setor.addEventListener('keydown', ev => { if (ev.key === 'Enter') setor.blur(); });
+
     const del = el('button', { className: 'del', textContent: '✕', title: 'Remover', type: 'button' });
     del.addEventListener('click', () => remover(it));
     ul.append(el('li', { className: it.comprado ? 'feito' : '' },
-      el('span', { className: 'setor', textContent: it.setor || '—' }),
+      setor,
       el('label', {}, cb,
         el('span', { className: 'info' }, el('span', { className: 'nome', textContent: it.item }), sub),
         tag),
@@ -178,6 +185,15 @@ function alterarQuantidade(it, valor, unidade) {
   if (document.activeElement) document.activeElement.blur();
   editar(() => Object.assign(it, { quantidade, unidade }), () => Object.assign(it, antes),
     () => api('atualizarItem', { id: it.id, campos: { quantidade, unidade } }));
+}
+
+function alterarSetor(it, valor) {
+  const novo = String(valor).trim();
+  if (novo === (it.setor || '')) return;
+  const antes = it.setor;
+  if (document.activeElement) document.activeElement.blur();
+  editar(() => (it.setor = novo), () => (it.setor = antes),
+    () => api('atualizarItem', { id: it.id, campos: { setor: novo } }));
 }
 
 /** Ordem alfabética por setor e depois item; itens sem setor ficam no fim. */
@@ -202,15 +218,31 @@ async function carregarModelo() {
 
 const plural = n => `${n} ${n === 1 ? 'item' : 'itens'}`;
 
+/** Rótulos das periodicidades padrão; as demais aparecem como estão na aba Modelo. */
+const ROTULO_FREQ = { Semanal: 'Semanais', Quinzenal: 'Quinzenais', Mensal: 'Mensais', Demanda: 'Demanda', '': 'Sem periodicidade' };
+
+/** Uma caixa por periodicidade encontrada no Modelo (todas marcadas). */
+function renderPeriodicidades(r) {
+  const fs = $('#freqs');
+  const lista = r.periodicidades ||  // backend antigo: só as 4 padrão
+    Object.keys(r.porFrequencia || {}).map(nome => ({ nome, total: r.porFrequencia[nome] }));
+  fs.replaceChildren(el('legend', { textContent: 'Itens da aba Modelo por periodicidade' }),
+    ...lista.map(p => el('label', { className: 'check' },
+      el('input', { type: 'checkbox', name: 'freq', value: p.nome, checked: true }),
+      ` ${ROTULO_FREQ[p.nome] ?? p.nome} `,
+      el('span', { className: 'cont', textContent: `(${plural(p.total)})` }))));
+}
+
 async function abrirNovaLista() {
   const f = $('#form-nova');
   if (!f.hidden) { f.hidden = true; return; }
   $('#cont-modelo').textContent = '';
   f.hidden = false;
+  modeloResumo = null; // relê o Modelo: pode ter ganho periodicidades novas
   const r = await carregarModelo();
   if (!r) return;
   $('#cont-modelo').textContent = ` (${plural(r.total)})`;
-  document.querySelectorAll('#form-nova .cont').forEach(s => (s.textContent = `(${plural(r.porFrequencia[s.dataset.freq] || 0)})`));
+  renderPeriodicidades(r);
 }
 
 async function criarLista(ev) {
@@ -235,15 +267,18 @@ async function adicionar(ev) {
   const quantidade = Number($('#novo-qtd').value) || 1;
   const setor = $('#novo-setor').value.trim();
   const unidade = $('#novo-un').value;
-  $('#novo-item').value = '';
-  $('#novo-qtd').value = 1;
+  $('#form-item').reset(); // volta todos os campos ao padrão (item e setor vazios, UN, quantidade 1)
   $('#novo-item').focus();
   versaoLocal++;
   try {
     const novo = await api('adicionarItem', { item: { item: nome, quantidade, setor, unidade } });
     itens.push(novo);
     renderLista();
-  } catch (e) { toast(e.message, true); $('#novo-item').value = nome; }
+  } catch (e) {
+    toast(e.message, true);
+    // Devolve o que foi digitado para tentar de novo.
+    $('#novo-item').value = nome; $('#novo-setor').value = setor; $('#novo-un').value = unidade; $('#novo-qtd').value = quantidade;
+  }
 }
 
 function alternar(it, marcado) {
