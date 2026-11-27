@@ -88,8 +88,9 @@ docs/                # SPA publicada no GitHub Pages
   a coluna `Item` de `Compras` recebe o item indicado (setor e periodicidade não mudam). Só o proprietário
   consegue, porque `Compras` é protegida.
 - **Um registro por descrição**: o app nunca acrescenta uma descrição que já existe (sem diferenciar
-  maiúsculas, acentos e pontuação), a planilha recusa digitar uma repetida na coluna A e, se mesmo assim
-  aparecer uma (ex.: colada), ela é removida na próxima importação, mantendo a que tem `Item` preenchido.
+  maiúsculas, acentos e pontuação). Digitando uma repetida na coluna A, a edição é desfeita (gatilho
+  `onEdit`); colando várias, as repetidas são removidas na hora, mantendo a que tem `Item` preenchido.
+  A cada importação o app também confere e remove repetidas.
 - Se o nome indicado for um item do `Modelo`, a compra também recebe o setor e a periodicidade dele, e
   ele é usado para marcar o item correspondente na `Lista`.
 

@@ -799,12 +799,6 @@ function abaCorrelacao_(ss) {
     const compras = acharAba_(ss, NOME.COMPRAS);
     if (compras) registrarCorrelacao_(ss, sh, dados_(compras, ABAS.COMPRAS.cab.length).map(descricaoCompra_), {});
   }
-  // Na planilha, recusa digitar na coluna A uma descrição que já existe (o app também nunca duplica).
-  if (sh.getMaxRows() > 1) {
-    sh.getRange(2, 1, sh.getMaxRows() - 1, 1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireFormulaSatisfied('=COUNTIF($A$2:$A,A2)<=1')
-        .setAllowInvalid(false).setHelpText('Esta descrição já está na aba Correlação.').build());
-  }
   removerDuplicadasCorrelacao_(sh);
   return sh;
 }
@@ -859,6 +853,27 @@ function aplicarCorrelacao() {
     try { SpreadsheetApp.getActive().toast(alteradas + ' linha(s) da aba Compras alterada(s).', 'Correlação'); } catch (e) {}
     return alteradas;
   });
+}
+
+/**
+ * Edição manual na planilha: na aba Correlação, uma descrição repetida digitada na coluna A é desfeita
+ * (volta o valor anterior); colando várias de uma vez, as repetidas são removidas. Gravações do app não
+ * disparam este gatilho.
+ */
+function onEdit(e) {
+  const sh = e && e.range && e.range.getSheet();
+  if (!sh || normalizar_(sh.getName()) !== normalizar_(NOME.CORRELACAO)) return;
+  if (e.range.getColumn() > 1 || e.range.getLastRow() < 2) return;
+  if (e.range.getNumRows() === 1 && e.range.getNumColumns() === 1) {
+    const k = normalizar_(e.value);
+    if (!k) return;
+    const repetida = dados_(sh, 1).some((r, i) => i + 2 !== e.range.getRow() && normalizar_(r[0]) === k);
+    if (!repetida) return;
+    e.range.setValue(e.oldValue === undefined ? '' : e.oldValue);
+    SpreadsheetApp.getActive().toast('Esta descrição já está na aba Correlação.', 'Correlação');
+  } else if (removerDuplicadasCorrelacao_(sh)) {
+    SpreadsheetApp.getActive().toast('Descrições repetidas foram removidas.', 'Correlação');
+  }
 }
 
 /** Menu "Gastos" na planilha. */
