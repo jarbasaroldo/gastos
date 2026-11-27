@@ -429,7 +429,7 @@ function renderResultado(d) {
   const aviso = d.duplicada
     ? el('p', { className: 'aviso', textContent: 'Esta nota já havia sido importada — nada foi gravado de novo.' })
     : el('p', { className: 'aviso ok', textContent:
-        `Nota importada: ${n.qtdItens} item(ns) gravado(s) nas abas Compras e ${d.aba}.` +
+        `Nota importada: ${n.qtdItens} item(ns) gravado(s) na aba Compras.` +
         (d.marcados.length ? ` Marcados como comprados na Lista: ${d.marcados.join(', ')}.` : '') +
         (d.foraDaLista ? ` ${d.foraDaLista} item(ns) fora da lista.` : '') });
 

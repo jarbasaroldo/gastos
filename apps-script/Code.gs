@@ -5,11 +5,11 @@
  *   - mantém UMA lista de compras compartilhada na aba "Lista" (vários usuários ao mesmo tempo);
  *   - inclui na Lista os itens da aba "Modelo" filtrados por periodicidade;
  *   - consulta a NFC-e na SEFAZ a partir do link do QR Code, grava os itens na aba "Compras",
- *     marca os itens comprados na Lista e grava a compra na aba "aaaammdd" (data da compra);
+ *     marca os itens comprados na Lista;
  *   - registra erros de importação na aba "Log".
  *
- * As abas "Lista" e "aaaammdd" têm exatamente as colunas e a formatação da aba "Modelo".
- * A coluna sem título do Modelo (coluna A) guarda o ID do item na Lista e a chave da nota na aba do dia.
+ * A aba "Lista" tem exatamente as colunas e a formatação da aba "Modelo".
+ * A 1ª coluna do Modelo (coluna-chave) guarda o ID de cada item na Lista.
  *
  * Instalação: veja README.md (rodar setup() uma vez e implantar como App da Web).
  */
@@ -35,9 +35,6 @@ const ABAS = {
 };
 const CC = {}; // índice de coluna da aba Compras (1-based)
 ABAS.COMPRAS.cab.forEach((h, i) => (CC[h] = i + 1));
-
-/** Coluna extra das abas "aaaammdd", depois das colunas do Modelo. */
-const COL_DESCRICAO_NOTA = 'Descrição Nota';
 
 /** Layouts antigos da aba Compras, convertidos automaticamente para o atual. */
 const CABS_COMPRAS_ANTIGOS = [
@@ -104,7 +101,7 @@ function setup() {
     m.getRange(1, 1, 1, CAB_MODELO_PADRAO.length).setValues([CAB_MODELO_PADRAO]).setFontWeight('bold');
     m.setFrozenRows(1);
   }
-  aba_(ss, ABAS.COMPRAS);
+  protegerCompras_(aba_(ss, ABAS.COMPRAS));
   aba_(ss, ABAS.LOG);
   abaLista_(ss);
   const props = PropertiesService.getScriptProperties();
@@ -114,6 +111,25 @@ function setup() {
     props.setProperty('API_TOKEN', token);
   }
   Logger.log('Token de acesso (cole na tela Config do app): ' + token);
+}
+
+/**
+ * Protege a aba Compras: só o proprietário da planilha edita. O app continua gravando porque o
+ * App da Web roda como o proprietário ("Executar como: Eu"). Os demais editores só visualizam.
+ * Rode protegerCompras() pelo editor para aplicar (o setup() também aplica).
+ */
+function protegerCompras() {
+  protegerCompras_(aba_(ss_(), ABAS.COMPRAS));
+}
+
+function protegerCompras_(sh) {
+  const p = sh.getProtections(SpreadsheetApp.ProtectionType.SHEET)[0] ||
+    sh.protect().setDescription('Compras: editável só pelo proprietário e pelo app');
+  const eu = Session.getEffectiveUser();
+  p.addEditor(eu);
+  p.removeEditors(p.getEditors().filter(u => u.getEmail() !== eu.getEmail()));
+  if (p.canDomainEdit()) p.setDomainEdit(false);
+  Logger.log('Aba Compras protegida. Editores: ' + p.getEditors().map(u => u.getEmail()).join(', '));
 }
 
 /** Gera um token novo (invalida o anterior). */
@@ -234,7 +250,7 @@ function simNao_(v) {
 let LAYOUT_ = null;
 
 /**
- * Colunas da aba Modelo (lidas do cabeçalho real). Lista e abas "aaaammdd" usam exatamente este layout.
+ * Colunas da aba Modelo (lidas do cabeçalho real). A Lista usa exatamente este layout.
  * Cada campo guarda o número da coluna (1-based) ou 0 se o Modelo não tiver aquela coluna.
  */
 function layout_(ss) {
@@ -245,7 +261,7 @@ function layout_(ss) {
   const norm = cab.map(normalizar_);
   const col = nomes => norm.findIndex(h => h && nomes.some(n => h === n || h.indexOf(n) === 0)) + 1;
   // Coluna-chave: "ChaveNFCe"/"ID" ou, no layout antigo, a coluna sem título.
-  // Guarda o ID do item na Lista e a chave da nota nas abas do dia.
+  // Guarda o ID do item na Lista.
   let chave = col(['chavenfce', 'chave nfce', 'chave', 'id']) || norm.indexOf('') + 1;
   if (!chave) { cab.push('ID'); chave = cab.length; }
   LAYOUT_ = {
@@ -726,7 +742,7 @@ function importar_(url, htmlManual) {
   const ss = ss_();
   const sh = aba_(ss, ABAS.COMPRAS);
   if (nota.chave && chaveExiste_(sh, nota.chave)) {
-    return { duplicada: true, nota: resumoNota_(nota), itens: nota.itens, marcados: [], foraDaLista: 0, aba: null };
+    return { duplicada: true, nota: resumoNota_(nota), itens: nota.itens, marcados: [], foraDaLista: 0 };
   }
 
   // Setor pelo NCM (só existe quando a nota vem da tela completa, "Visualizar em Abas").
@@ -756,9 +772,8 @@ function importar_(url, htmlManual) {
   formatarCompras_(sh, inicio, linhas.length);
   sh.getRange(inicio, 1, linhas.length, linhas[0].length).setValues(linhas);
 
-  const aba = gravarAbaDoDia_(ss, nota, conc.classes);
   return { duplicada: false, nota: resumoNota_(nota), itens: nota.itens,
-           marcados: conc.marcados, foraDaLista: conc.foraDaLista, aba: aba };
+           marcados: conc.marcados, foraDaLista: conc.foraDaLista };
 }
 
 /**
@@ -815,61 +830,6 @@ function conciliarLista_(ss, nota, refs, setorNcm, ident) {
                    periodicidade: m.periodicidade || base.periodicidade || c.periodicidade || '' };
   });
   return { marcados: marcados, foraDaLista: usados.filter(u => !u).length, classes: classes };
-}
-
-/** Grava a compra na aba "aaaammdd" da data da compra (criada no formato do Modelo, se não existir). */
-function gravarAbaDoDia_(ss, nota, classes) {
-  const L = layout_(ss);
-  const nome = Utilities.formatDate(nota.dataEmissao || new Date(), FUSO, 'yyyyMMdd');
-  let sh = ss.getSheetByName(nome);
-  // Formato confere se as primeiras colunas são as do Modelo (depois delas vem a "Descrição Nota").
-  const noFormato = s => cabecalho_(s).slice(0, L.largura).join('|') === L.cab.join('|');
-  if (sh && sh.getLastRow() > 0 && !noFormato(sh)) {
-    // Aba com o mesmo nome em outro formato (lista da versão anterior): preserva com outro nome.
-    let novoNome = nome + '_antiga';
-    if (ss.getSheetByName(novoNome)) novoNome += '_' + new Date().getTime();
-    sh.setName(novoNome);
-    log_('aba do dia (info)', nota.chave, 'Aba ' + nome + ' em formato antigo renomeada para ' + novoNome, '', '', true);
-    sh = null;
-  }
-  if (!sh) sh = ss.insertSheet(nome);
-  if (sh.getLastRow() === 0) formatarComoModelo_(ss, sh);
-  // Coluna extra "Descrição Nota" logo depois das colunas do Modelo (criada se ainda não existir).
-  const colDesc = L.largura + 1;
-  if (String(sh.getRange(1, colDesc).getValue()).trim() !== COL_DESCRICAO_NOTA) {
-    const cabModelo = sh.getRange(1, Math.max(1, L.largura));
-    sh.getRange(1, colDesc).setValue(COL_DESCRICAO_NOTA);
-    cabModelo.copyTo(sh.getRange(1, colDesc), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
-    sh.setColumnWidth(colDesc, 220);
-  }
-
-  const linhas = nota.itens.map((it, k) => {
-    const r = new Array(L.largura + 1).fill('');
-    r[L.largura] = it.descricao; // Descrição Nota
-    const set = (c, v) => { if (c) r[c - 1] = v; };
-    set(L.chave, nota.chave);
-    set(L.item, it.nomeModelo || it.descricao);
-    set(L.periodicidade, classes[k].periodicidade);
-    set(L.setor, classes[k].setor);
-    set(L.unidade, it.unidade);
-    set(L.quantidade, it.quantidade);
-    set(L.valorUnitario, it.valorUnitario);
-    set(L.valorTotal, it.valorTotal);
-    set(L.local, nota.estabelecimento);
-    set(L.ncm, it.ncm || '');
-    set(L.ean, it.ean || '');
-    set(L.comprado, true);
-    set(L.dataCompra, nota.dataEmissao || new Date());
-    return r;
-  });
-  // NCM e EAN como texto (NCM pode começar com 0; EAN tem 13 dígitos).
-  if (L.ncm) sh.getRange(sh.getLastRow() + 1, L.ncm, linhas.length, 1).setNumberFormat('@');
-  if (L.ean) sh.getRange(sh.getLastRow() + 1, L.ean, linhas.length, 1).setNumberFormat('@');
-  const inicio = sh.getLastRow() + 1;
-  sh.getRange(inicio, L.chave, linhas.length, 1).setNumberFormat('@');
-  sh.getRange(inicio, 1, linhas.length, L.largura + 1).setValues(linhas);
-  caixasDeSelecao_(sh, L, inicio, linhas.length);
-  return nome;
 }
 
 function resumoNota_(n) {

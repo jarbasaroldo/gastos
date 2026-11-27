@@ -47,14 +47,13 @@ docs/                # SPA publicada no GitHub Pages
 
 **`Modelo`** (você mantém), no mesmo formato da aba `Compras`:
 `ChaveNFCe | Item | Periodicidade | Setor | Unidade | Quantidade | Valor Unitário | Valor Total | Local | Data Compra | NCM | EAN`
-- A 1ª coluna (`ChaveNFCe`, `ID` ou sem título) é a coluna-chave: na `Lista` guarda o ID de cada item; nas
-  abas `aaaammdd`, a chave da nota.
+- A 1ª coluna (`ChaveNFCe`, `ID` ou sem título) é a coluna-chave: na `Lista` guarda o ID de cada item.
 - Sem coluna `Comprado`, um item é considerado comprado quando a `Data Compra` está preenchida
   (layouts antigos com a coluna `Comprado` continuam funcionando).
 - `NCM` e `EAN` do Modelo são aproveitados: o NCM ensina o setor e o EAN (código de barras) liga o produto
   da nota ao item da Lista com segurança, antes da comparação pelo nome.
-- É a referência de layout: as abas `Lista` e `aaaammdd` são criadas com **exatamente** este cabeçalho,
-  formatação, largura de colunas e linha congelada. Se você mudar o Modelo, as abas novas seguem a mudança.
+- É a referência de layout: a aba `Lista` é criada com **exatamente** este cabeçalho, formatação,
+  largura de colunas e linha congelada. Se você mudar o Modelo, uma `Lista` nova segue a mudança.
 - As colunas são localizadas pelo nome do cabeçalho, sem diferenciar acentos ou maiúsculas.
 - A periodicidade aceita `Semanal`, `Quinzenal`, `Mensal` ou `Demanda` (também "semanais", "sob demanda"…).
   Qualquer outro valor (ex.: `Bimestral`, `Anual`) também vira uma opção em *Nova lista*, assim como
@@ -80,14 +79,7 @@ docs/                # SPA publicada no GitHub Pages
   ordem: mesmo **EAN**; "todas as palavras do item na descrição"; "a primeira palavra"
   (ex.: `Carne (patinho/alcatra)` ↔ `CARNE PATINHO KG`).
 
-**`aaaammdd`** (ex.: `20261115`) — a compra do dia, no formato do Modelo:
-- Criada ao importar a primeira nota daquela data. Notas do mesmo dia entram na mesma aba.
-- Uma linha por produto da nota: coluna-chave = chave da nota, `Item` = descrição na nota, `Data Compra`,
-  `NCM` e `EAN` preenchidos.
-- Se já existir uma aba com esse nome em outro formato (versão anterior do app), ela é renomeada para
-  `aaaammdd_antiga` e uma nova é criada.
-
-**Nome do item nas abas `Compras` e `aaaammdd`**: se o produto da nota for reconhecido na aba `Modelo`,
+**Nome do item na aba `Compras`**: se o produto da nota for reconhecido na aba `Modelo`,
 o `Item` recebe o **nome do Modelo** (e o setor/periodicidade dele); senão, fica a descrição da nota.
 - Reconhecimento: 1º pelo **EAN** (exato); 2º pelo **NCM**. Como vários itens podem ter o mesmo NCM, havendo
   mais de um o desempate é pelo nome (aceitando abreviações: "DESN" ↔ "DESNATADO"); se continuar
@@ -98,7 +90,7 @@ o `Item` recebe o **nome do Modelo** (e o setor/periodicidade dele); senão, fic
 **`Compras`** (uma linha por item da nota, na mesma ordem de colunas do Modelo):
 `ChaveNFCe | Item | Periodicidade | Setor | Unidade | Quantidade | Valor Unitário | Valor Total | Local | Data Compra | NCM | EAN | Descrição Nota`
 - `Descrição Nota`: a descrição do produto exatamente como veio na nota (o `Item` pode ter recebido o
-  nome do Modelo). As abas `aaaammdd` também têm essa coluna, logo depois das colunas do Modelo.
+  nome do Modelo).
 - `Setor`, nesta ordem:
   1. **pelo NCM, com o que já se sabe**: o NCM do Modelo e o histórico da aba `Compras` (este prevalece, o
      mais recente). Para corrigir, edite o `Setor` daquele item em `Compras`; as próximas compras com o
@@ -115,6 +107,11 @@ o `Item` recebe o **nome do Modelo** (e o setor/periodicidade dele); senão, fic
 - Valores no formato `NN,NN`, sem `R$` (requer a planilha com localidade Brasil: Arquivo → Configurações).
 - Notas repetidas são detectadas pela chave de 44 dígitos e não são gravadas de novo.
 - Uma aba `Compras` em layout antigo é convertida automaticamente, mantendo os dados.
+- **Protegida**: só o proprietário da planilha edita a aba; os outros editores só visualizam. O app
+  continua gravando porque o App da Web roda como o proprietário (*Executar como: Eu*). A proteção é
+  aplicada pelo `setup()` ou pela função `protegerCompras()`. Para retirá-la: *Dados → Proteger páginas
+  e intervalos*.
+- As abas antigas de data (`aaaammdd`) não são mais gravadas nem lidas pelo app; podem ser apagadas.
 
 **`Log`**: `DataHora | Acao | Chave | Erro | Detalhe | Url` — cada falha de importação da NFC-e
 (SEFAZ fora do ar, HTTP de erro, captcha, layout não reconhecido) com título e trecho da página recebida.
@@ -133,7 +130,7 @@ Todas as chamadas levam `{ "action": "...", "token": "..." }`.
 | `atualizarItem` | `id, campos: {comprado?, quantidade?, unidade?, item?, setor?}` | — |
 | `removerItem` | `id` | — |
 | `removerComprados` | — | `{removidos}` |
-| `importarNfce` | `url` (link do QR) e/ou `html` (página colada) | nota, itens, `aba` (aaaammdd), `marcados`, `foraDaLista` |
+| `importarNfce` | `url` (link do QR) e/ou `html` (página colada) | nota, itens, `marcados`, `foraDaLista` |
 | `listarCompras` | `limite?` | notas agrupadas, `totalMes`, `totalGeral` |
 | `detalharCompra` | `chave` | itens da nota |
 
@@ -189,7 +186,7 @@ O site fica em `https://<seu-usuario>.github.io/gastos/`.
   - Adicione itens avulsos (setor e unidade opcionais), marque o que comprou e use *Remover itens
     comprados* para excluí-los da aba `Lista`.
 - **Escanear**: toque em *Ler QR Code da nota* e aponte para o QR do cupom. Ou cole o link.
-  A nota é gravada nas abas `Compras` e `aaaammdd` (data da compra), e os itens correspondentes da
+  A nota é gravada na aba `Compras`, e os itens correspondentes da
   `Lista` ficam marcados como comprados.
 - **Compras**: histórico das notas (toque em uma para ver os itens) e o total do mês.
 - Também dá para importar abrindo `https://<site>/?nfce=<link-da-nota>`.
