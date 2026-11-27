@@ -16,7 +16,7 @@
 
 const SPREADSHEET_ID = '1FyjzkPfp0D40FAzETEM7JQ_-I2CSNiSFO-_7gHgxmp4';
 const FUSO = 'America/Sao_Paulo';
-const NOME = { MODELO: 'Modelo', LISTA: 'Lista', COMPRAS: 'Compras', LOG: 'Log' };
+const NOME = { MODELO: 'Modelo', LISTA: 'Lista', COMPRAS: 'Compras', CORRELACAO: 'Correlação', LOG: 'Log' };
 
 /** Cabeçalho usado se a aba Modelo não existir (é o layout atual do Modelo). */
 const CAB_MODELO_PADRAO = ['', 'Item', 'Periodicidade estimada', 'Setor', 'Unidade', 'Quantidade',
@@ -31,6 +31,9 @@ const ABAS = {
     cab: ['ChaveNFCe', 'Item', 'Periodicidade', 'Setor', 'Unidade', 'Quantidade',
           'Valor Unitário', 'Valor Total', 'Local', 'Data Compra', 'NCM', 'EAN', 'Descrição Nota'],
   },
+  // Descrição do produto como vem na nota → item correto (preenchido por você). Tem prioridade sobre
+  // o reconhecimento automático pelo Modelo na hora de dar nome ao Item da aba Compras.
+  CORRELACAO: { nome: NOME.CORRELACAO, cab: ['Descrição Nota', 'Item'] },
   LOG: { nome: NOME.LOG, cab: ['DataHora', 'Acao', 'Chave', 'Erro', 'Detalhe', 'Url'] },
 };
 const CC = {}; // índice de coluna da aba Compras (1-based)
@@ -102,6 +105,7 @@ function setup() {
     m.setFrozenRows(1);
   }
   protegerCompras_(aba_(ss, ABAS.COMPRAS));
+  abaCorrelacao_(ss);
   aba_(ss, ABAS.LOG);
   abaLista_(ss);
   const props = PropertiesService.getScriptProperties();
@@ -756,8 +760,11 @@ function importar_(url, htmlManual) {
   Object.assign(aprendido, setoresAprendidos_(sh));
   const setorNcm = nota.itens.map(it => setorPorNcm_(it.ncm, aprendido, setoresModelo));
 
-  // Produto reconhecido no Modelo (EAN, depois NCM): o Item passa a ter o nome do Modelo.
-  const ident = nota.itens.map(it => identificarNoModelo_(it, modelo));
+  // Nome do Item: 1º a aba Correlação (o que você indicou para aquela descrição da nota);
+  // 2º o produto reconhecido no Modelo (EAN, depois NCM); senão, fica a descrição da nota.
+  const shCor = abaCorrelacao_(ss);
+  const correlacao = lerCorrelacao_(shCor);
+  const ident = nota.itens.map(it => itemCorrelacionado_(it, correlacao, modelo) || identificarNoModelo_(it, modelo));
   nota.itens.forEach((it, k) => { if (ident[k]) it.nomeModelo = ident[k].item; });
 
   const conc = conciliarLista_(ss, nota, refsModelo_(modelo), setorNcm, ident);
@@ -771,9 +778,140 @@ function importar_(url, htmlManual) {
   const inicio = sh.getLastRow() + 1;
   formatarCompras_(sh, inicio, linhas.length);
   sh.getRange(inicio, 1, linhas.length, linhas[0].length).setValues(linhas);
+  registrarCorrelacao_(ss, shCor, nota.itens.map(it => it.descricao), correlacao);
 
   return { duplicada: false, nota: resumoNota_(nota), itens: nota.itens,
            marcados: conc.marcados, foraDaLista: conc.foraDaLista };
+}
+
+/* ============================== Correlação ============================== */
+
+/**
+ * Aba Correlação: uma linha por descrição de produto que já apareceu numa nota (coluna A) e, na frente,
+ * o item correto (coluna B, editável, com sugestões dos itens do Modelo). Na criação, já vem com as
+ * descrições que estão na aba Compras.
+ */
+function abaCorrelacao_(ss) {
+  const sh = aba_(ss, ABAS.CORRELACAO);
+  if (sh.getLastRow() <= 1) {
+    sh.setColumnWidth(1, 360);
+    sh.setColumnWidth(2, 260);
+    const compras = acharAba_(ss, NOME.COMPRAS);
+    if (compras) registrarCorrelacao_(ss, sh, dados_(compras, ABAS.COMPRAS.cab.length).map(descricaoCompra_), {});
+  }
+  // Na planilha, recusa digitar na coluna A uma descrição que já existe (o app também nunca duplica).
+  if (sh.getMaxRows() > 1) {
+    sh.getRange(2, 1, sh.getMaxRows() - 1, 1).setDataValidation(
+      SpreadsheetApp.newDataValidation().requireFormulaSatisfied('=COUNTIF($A$2:$A,A2)<=1')
+        .setAllowInvalid(false).setHelpText('Esta descrição já está na aba Correlação.').build());
+  }
+  removerDuplicadasCorrelacao_(sh);
+  return sh;
+}
+
+/** Descrição da nota de uma linha da aba Compras (linhas antigas sem "Descrição Nota" usam o Item). */
+function descricaoCompra_(r) {
+  return String(r[CC['Descrição Nota'] - 1] || r[CC.Item - 1] || '').trim();
+}
+
+/**
+ * Garante um registro por descrição da nota (sem diferenciar maiúsculas, acentos e pontuação).
+ * Entre repetidas, fica a primeira que tem Item preenchido (ou a primeira, se nenhuma tiver).
+ */
+function removerDuplicadasCorrelacao_(sh) {
+  const linhas = dados_(sh, ABAS.CORRELACAO.cab.length);
+  const fica = {}; // descrição normalizada -> índice da linha mantida
+  linhas.forEach((r, i) => {
+    const k = normalizar_(r[0]);
+    if (!k) return;
+    if (fica[k] === undefined || (!String(linhas[fica[k]][1] || '').trim() && String(r[1] || '').trim())) fica[k] = i;
+  });
+  let removidas = 0;
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    const k = normalizar_(linhas[i][0]);
+    if (k && fica[k] !== i) { sh.deleteRow(i + 2); removidas++; }
+  }
+  if (removidas) log_('correlacao (info)', '', 'Descrições repetidas removidas da aba Correlação', removidas + ' linha(s)', '', true);
+  return removidas;
+}
+
+/**
+ * Aplica a aba Correlação às compras já gravadas: a coluna Item da aba Compras recebe o item indicado
+ * para a descrição da nota. Setor e periodicidade não mudam. Rode pelo editor do Apps Script ou pelo
+ * menu "Gastos" da planilha (só o proprietário consegue, porque a aba Compras é protegida).
+ */
+function aplicarCorrelacao() {
+  return comLock_(() => {
+    const ss = ss_();
+    const sh = aba_(ss, ABAS.COMPRAS);
+    const correlacao = lerCorrelacao_(abaCorrelacao_(ss));
+    const n = sh.getLastRow();
+    if (n < 2) return 0;
+    const dados = sh.getRange(2, 1, n - 1, ABAS.COMPRAS.cab.length).getValues();
+    const itens = sh.getRange(2, CC.Item, n - 1, 1).getValues();
+    let alteradas = 0;
+    dados.forEach((r, i) => {
+      const c = correlacao[normalizar_(descricaoCompra_(r))];
+      if (c && c.item && String(itens[i][0]).trim() !== c.item) { itens[i][0] = c.item; alteradas++; }
+    });
+    if (alteradas) sh.getRange(2, CC.Item, n - 1, 1).setValues(itens);
+    log_('correlacao (info)', '', 'Correlação aplicada às compras antigas', alteradas + ' linha(s) alterada(s)', '', true);
+    try { SpreadsheetApp.getActive().toast(alteradas + ' linha(s) da aba Compras alterada(s).', 'Correlação'); } catch (e) {}
+    return alteradas;
+  });
+}
+
+/** Menu "Gastos" na planilha. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Gastos')
+    .addItem('Aplicar correlação às compras antigas', 'aplicarCorrelacao')
+    .addToUi();
+}
+
+/** Lê a aba Correlação: { descricaoNormalizada: { desc, item } } (item vazio = ainda não indicado). */
+function lerCorrelacao_(sh) {
+  const out = {};
+  dados_(sh, ABAS.CORRELACAO.cab.length).forEach(r => {
+    const k = normalizar_(r[0]);
+    const item = String(r[1] || '').trim();
+    if (k && (!out[k] || (!out[k].item && item))) out[k] = { desc: String(r[0]).trim(), item: item };
+  });
+  return out;
+}
+
+/** Acrescenta à aba Correlação as descrições ainda não registradas, com a coluna Item vazia. */
+function registrarCorrelacao_(ss, sh, descs, conhecidas) {
+  const vistas = {};
+  Object.keys(conhecidas || {}).forEach(k => (vistas[k] = true));
+  const novas = [];
+  descs.forEach(d => {
+    const k = normalizar_(d);
+    if (!k || vistas[k]) return;
+    vistas[k] = true;
+    novas.push([String(d).trim(), '']);
+  });
+  if (!novas.length) return;
+  const inicio = sh.getLastRow() + 1;
+  sh.getRange(inicio, 1, novas.length, 2).setNumberFormat('@').setValues(novas);
+  // Sugestões dos itens do Modelo na coluna Item (aceita também um nome que não esteja no Modelo).
+  const m = acharAba_(ss, NOME.MODELO);
+  if (m) {
+    const L = layout_(ss);
+    const fonte = m.getRange(2, L.item, Math.max(1, m.getMaxRows() - 1), 1);
+    sh.getRange(inicio, 2, novas.length, 1).setDataValidation(
+      SpreadsheetApp.newDataValidation().requireValueInRange(fonte, true).setAllowInvalid(true).build());
+  }
+}
+
+/**
+ * Item indicado na aba Correlação para a descrição do produto da nota. Se for um item do Modelo, traz
+ * também o setor e a periodicidade dele; senão, só o nome. null = sem correlação.
+ */
+function itemCorrelacionado_(it, correlacao, modelo) {
+  const c = correlacao[normalizar_(it.descricao)];
+  if (!c || !c.item) return null;
+  const alvo = normalizar_(c.item);
+  return modelo.filter(m => normalizar_(m.item) === alvo)[0] || { item: c.item, setor: '', periodicidade: '' };
 }
 
 /**

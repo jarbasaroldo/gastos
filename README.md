@@ -79,9 +79,26 @@ docs/                # SPA publicada no GitHub Pages
   ordem: mesmo **EAN**; "todas as palavras do item na descrição"; "a primeira palavra"
   (ex.: `Carne (patinho/alcatra)` ↔ `CARNE PATINHO KG`).
 
-**Nome do item na aba `Compras`**: se o produto da nota for reconhecido na aba `Modelo`,
-o `Item` recebe o **nome do Modelo** (e o setor/periodicidade dele); senão, fica a descrição da nota.
-- Reconhecimento: 1º pelo **EAN** (exato); 2º pelo **NCM**. Como vários itens podem ter o mesmo NCM, havendo
+**`Correlação`** — `Descrição Nota | Item`: o de-para entre a descrição do produto na nota e o item correto.
+- A coluna `Descrição Nota` é preenchida pelo app: cada descrição nova que aparece numa nota importada
+  ganha uma linha (na criação da aba, já entram as descrições que estão em `Compras`).
+- A coluna `Item` é sua: escreva (ou escolha nas sugestões, que são os itens do `Modelo`) o nome correto.
+  Vazia = sem correlação. Vale para as próximas importações; para as **compras antigas**, use o menu
+  **Gastos → Aplicar correlação às compras antigas** da planilha (ou rode `aplicarCorrelacao()` no editor):
+  a coluna `Item` de `Compras` recebe o item indicado (setor e periodicidade não mudam). Só o proprietário
+  consegue, porque `Compras` é protegida.
+- **Um registro por descrição**: o app nunca acrescenta uma descrição que já existe (sem diferenciar
+  maiúsculas, acentos e pontuação), a planilha recusa digitar uma repetida na coluna A e, se mesmo assim
+  aparecer uma (ex.: colada), ela é removida na próxima importação, mantendo a que tem `Item` preenchido.
+- Se o nome indicado for um item do `Modelo`, a compra também recebe o setor e a periodicidade dele, e
+  ele é usado para marcar o item correspondente na `Lista`.
+
+**Nome do item (coluna `Item`) na aba `Compras`**, nesta ordem:
+1. o `Item` indicado na aba `Correlação` para aquela descrição da nota;
+2. se o produto da nota for reconhecido na aba `Modelo`, o **nome do Modelo** (e o setor/periodicidade dele);
+3. senão, a descrição da nota.
+
+- Reconhecimento pelo Modelo: 1º pelo **EAN** (exato); 2º pelo **NCM**. Como vários itens podem ter o mesmo NCM, havendo
   mais de um o desempate é pelo nome (aceitando abreviações: "DESN" ↔ "DESNATADO"); se continuar
   ambíguo, o nome **não** é trocado.
 - Um item do Modelo pode ter **vários EAN/NCM**: na mesma célula, separados por vírgula, ponto e vírgula,
