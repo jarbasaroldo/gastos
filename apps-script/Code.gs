@@ -108,6 +108,9 @@ function setup() {
   abaCorrelacao_(ss);
   aba_(ss, ABAS.LOG);
   abaLista_(ss);
+  instalarGatilhos_(ss);
+  consolidarCompras();
+  aplicarCorrelacao();
   const props = PropertiesService.getScriptProperties();
   let token = props.getProperty('API_TOKEN');
   if (!token) {
@@ -743,6 +746,9 @@ function importar_(url, htmlManual) {
     throw e;
   }
 
+  // Mesmo produto passado mais de uma vez no caixa: uma linha só, com a quantidade e o valor somados.
+  nota.itens = agruparItensNota_(nota.itens);
+
   const ss = ss_();
   const sh = aba_(ss, ABAS.COMPRAS);
   if (nota.chave && chaveExiste_(sh, nota.chave)) {
@@ -784,11 +790,82 @@ function importar_(url, htmlManual) {
            marcados: conc.marcados, foraDaLista: conc.foraDaLista };
 }
 
+/* ======================= Itens repetidos na nota ======================== */
+
+/** Chave de um produto dentro da nota: descrição (sem diferenciar maiúsculas/acentos) + EAN. */
+function chaveProduto_(descricao, ean) {
+  return normalizar_(descricao) + '|' + String(ean || '').replace(/\D/g, '');
+}
+
+/** Soma quantidades: arredonda em 3 casas (produtos a granel, em KG). */
+function somaQtd_(a, b) { return Math.round(((Number(a) || 0) + (Number(b) || 0)) * 1000) / 1000; }
+
+/**
+ * Junta os produtos repetidos de uma nota (mesma descrição e EAN): quantidade e valor total somados,
+ * valor unitário = total ÷ quantidade. Mantém a ordem da 1ª ocorrência.
+ */
+function agruparItensNota_(itens) {
+  const porChave = {};
+  const out = [];
+  itens.forEach(it => {
+    const k = chaveProduto_(it.descricao, it.ean);
+    const ja = porChave[k];
+    if (!ja) { porChave[k] = Object.assign({}, it); out.push(porChave[k]); return; }
+    ja.quantidade = somaQtd_(ja.quantidade, it.quantidade);
+    ja.valorTotal = round2_((Number(ja.valorTotal) || 0) + (Number(it.valorTotal) || 0));
+    if (ja.quantidade) ja.valorUnitario = round2_(ja.valorTotal / ja.quantidade);
+  });
+  return out;
+}
+
+/**
+ * Junta na aba Compras as linhas repetidas de uma mesma nota (mesma ChaveNFCe, Descrição Nota e EAN):
+ * fica a 1ª linha, com Quantidade e Valor Total somados e Valor Unitário = total ÷ quantidade; as outras
+ * são apagadas. Linhas de notas diferentes (ou sem chave) não são juntadas. Rodado pelo setup() e pelo
+ * menu "Gastos". Devolve quantas linhas foram removidas.
+ */
+function consolidarCompras() {
+  const removidas = comLock_(() => consolidarCompras_(ss_()));
+  const msg = removidas + ' linha(s) repetida(s) juntada(s) na aba Compras.';
+  Logger.log(msg);
+  try { SpreadsheetApp.getActive().toast(msg, 'Compras'); } catch (e) {}
+  return removidas;
+}
+
+function consolidarCompras_(ss) {
+  const sh = aba_(ss, ABAS.COMPRAS);
+  const n = sh.getLastRow();
+  if (n < 3) return 0;
+  const larg = Math.max(sh.getLastColumn(), ABAS.COMPRAS.cab.length); // preserva colunas extras
+  const dados = sh.getRange(2, 1, n - 1, larg).getValues();
+  const c = h => CC[h] - 1;
+  const porChave = {};
+  const novas = [];
+  dados.forEach(r => {
+    const chave = String(r[c('ChaveNFCe')] || '').trim();
+    if (!chave) { novas.push(r); return; }
+    const k = chave + '#' + chaveProduto_(descricaoCompra_(r), r[c('EAN')]);
+    const ja = porChave[k];
+    if (!ja) { porChave[k] = r; novas.push(r); return; }
+    ja[c('Quantidade')] = somaQtd_(ja[c('Quantidade')], r[c('Quantidade')]);
+    ja[c('Valor Total')] = round2_((Number(ja[c('Valor Total')]) || 0) + (Number(r[c('Valor Total')]) || 0));
+    const q = Number(ja[c('Quantidade')]);
+    if (q) ja[c('Valor Unitário')] = round2_(ja[c('Valor Total')] / q);
+  });
+  const removidas = dados.length - novas.length;
+  if (!removidas) return 0;
+  sh.getRange(2, 1, n - 1, larg).clearContent();
+  formatarCompras_(sh, 2, novas.length);
+  sh.getRange(2, 1, novas.length, larg).setValues(novas);
+  log_('compras (info)', '', 'Linhas repetidas juntadas na aba Compras', removidas + ' linha(s) removida(s)', '', true);
+  return removidas;
+}
+
 /* ============================== Correlação ============================== */
 
 /**
  * Aba Correlação: uma linha por descrição de produto que já apareceu numa nota (coluna A) e, na frente,
- * o item correto (coluna B, editável, com sugestões dos itens do Modelo). Na criação, já vem com as
+ * o item correto (coluna B, texto livre, preenchido por você). Na criação, já vem com as
  * descrições que estão na aba Compras.
  */
 function abaCorrelacao_(ss) {
@@ -799,6 +876,8 @@ function abaCorrelacao_(ss) {
     const compras = acharAba_(ss, NOME.COMPRAS);
     if (compras) registrarCorrelacao_(ss, sh, dados_(compras, ABAS.COMPRAS.cab.length).map(descricaoCompra_), {});
   }
+  // Coluna Item é texto livre: sem lista suspensa (limpa a de versões anteriores).
+  if (sh.getMaxRows() > 1) sh.getRange(2, 2, sh.getMaxRows() - 1, 1).clearDataValidations();
   removerDuplicadasCorrelacao_(sh);
   return sh;
 }
@@ -835,24 +914,51 @@ function removerDuplicadasCorrelacao_(sh) {
  * menu "Gastos" da planilha (só o proprietário consegue, porque a aba Compras é protegida).
  */
 function aplicarCorrelacao() {
-  return comLock_(() => {
-    const ss = ss_();
-    const sh = aba_(ss, ABAS.COMPRAS);
-    const correlacao = lerCorrelacao_(abaCorrelacao_(ss));
-    const n = sh.getLastRow();
-    if (n < 2) return 0;
-    const dados = sh.getRange(2, 1, n - 1, ABAS.COMPRAS.cab.length).getValues();
-    const itens = sh.getRange(2, CC.Item, n - 1, 1).getValues();
-    let alteradas = 0;
-    dados.forEach((r, i) => {
-      const c = correlacao[normalizar_(descricaoCompra_(r))];
-      if (c && c.item && String(itens[i][0]).trim() !== c.item) { itens[i][0] = c.item; alteradas++; }
-    });
-    if (alteradas) sh.getRange(2, CC.Item, n - 1, 1).setValues(itens);
-    log_('correlacao (info)', '', 'Correlação aplicada às compras antigas', alteradas + ' linha(s) alterada(s)', '', true);
-    try { SpreadsheetApp.getActive().toast(alteradas + ' linha(s) da aba Compras alterada(s).', 'Correlação'); } catch (e) {}
-    return alteradas;
+  const r = comLock_(() => aplicarCorrelacao_(ss_()));
+  const msg = r.alteradas + ' linha(s) da aba Compras alterada(s) (' + r.preenchidas +
+    ' correlação(ões) preenchida(s), ' + r.linhas + ' linha(s) em Compras).';
+  Logger.log(msg);
+  try { SpreadsheetApp.getActive().toast(msg, 'Correlação'); } catch (e) {}
+  return r.alteradas;
+}
+
+/** Coluna Item de Compras ← item indicado na Correlação. Devolve { alteradas, preenchidas, linhas }. */
+function aplicarCorrelacao_(ss) {
+  const sh = aba_(ss, ABAS.COMPRAS);
+  const correlacao = lerCorrelacao_(abaCorrelacao_(ss));
+  const preenchidas = Object.keys(correlacao).filter(k => correlacao[k].item).length;
+  const n = sh.getLastRow();
+  if (n < 2 || !preenchidas) return { alteradas: 0, preenchidas: preenchidas, linhas: Math.max(0, n - 1) };
+  const dados = sh.getRange(2, 1, n - 1, ABAS.COMPRAS.cab.length).getValues();
+  const itens = dados.map(r => [r[CC.Item - 1]]);
+  let alteradas = 0;
+  dados.forEach((r, i) => {
+    const c = correlacao[normalizar_(descricaoCompra_(r))];
+    if (c && c.item && String(itens[i][0]).trim() !== c.item) { itens[i][0] = c.item; alteradas++; }
   });
+  if (alteradas) {
+    sh.getRange(2, CC.Item, n - 1, 1).setValues(itens);
+    log_('correlacao (info)', '', 'Correlação aplicada à aba Compras', alteradas + ' linha(s) alterada(s)', '', true);
+  }
+  return { alteradas: alteradas, preenchidas: preenchidas, linhas: n - 1 };
+}
+
+/**
+ * Gatilho instalável (criado pelo setup, roda como o proprietário, por isso consegue gravar na aba
+ * Compras protegida): ao editar a coluna Item da aba Correlação, a aba Compras é atualizada na hora.
+ */
+function aoEditarCorrelacao(e) {
+  const sh = e && e.range && e.range.getSheet();
+  if (!sh || normalizar_(sh.getName()) !== normalizar_(NOME.CORRELACAO) || e.range.getLastRow() < 2) return;
+  if (e.range.getLastColumn() < 2) return; // só a coluna A: tratada pelo onEdit
+  const r = comLock_(() => aplicarCorrelacao_(sh.getParent()));
+  if (r.alteradas) sh.getParent().toast(r.alteradas + ' linha(s) da aba Compras atualizada(s).', 'Correlação');
+}
+
+/** Cria (uma vez) o gatilho instalável aoEditarCorrelacao. */
+function instalarGatilhos_(ss) {
+  const existe = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'aoEditarCorrelacao');
+  if (!existe) ScriptApp.newTrigger('aoEditarCorrelacao').forSpreadsheet(ss).onEdit().create();
 }
 
 /**
@@ -880,6 +986,7 @@ function onEdit(e) {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Gastos')
     .addItem('Aplicar correlação às compras antigas', 'aplicarCorrelacao')
+    .addItem('Juntar itens repetidos da mesma nota', 'consolidarCompras')
     .addToUi();
 }
 
@@ -908,14 +1015,6 @@ function registrarCorrelacao_(ss, sh, descs, conhecidas) {
   if (!novas.length) return;
   const inicio = sh.getLastRow() + 1;
   sh.getRange(inicio, 1, novas.length, 2).setNumberFormat('@').setValues(novas);
-  // Sugestões dos itens do Modelo na coluna Item (aceita também um nome que não esteja no Modelo).
-  const m = acharAba_(ss, NOME.MODELO);
-  if (m) {
-    const L = layout_(ss);
-    const fonte = m.getRange(2, L.item, Math.max(1, m.getMaxRows() - 1), 1);
-    sh.getRange(inicio, 2, novas.length, 1).setDataValidation(
-      SpreadsheetApp.newDataValidation().requireValueInRange(fonte, true).setAllowInvalid(true).build());
-  }
 }
 
 /**

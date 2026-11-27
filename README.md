@@ -82,11 +82,12 @@ docs/                # SPA publicada no GitHub Pages
 **`Correlação`** — `Descrição Nota | Item`: o de-para entre a descrição do produto na nota e o item correto.
 - A coluna `Descrição Nota` é preenchida pelo app: cada descrição nova que aparece numa nota importada
   ganha uma linha (na criação da aba, já entram as descrições que estão em `Compras`).
-- A coluna `Item` é sua: escreva (ou escolha nas sugestões, que são os itens do `Modelo`) o nome correto.
-  Vazia = sem correlação. Vale para as próximas importações; para as **compras antigas**, use o menu
-  **Gastos → Aplicar correlação às compras antigas** da planilha (ou rode `aplicarCorrelacao()` no editor):
-  a coluna `Item` de `Compras` recebe o item indicado (setor e periodicidade não mudam). Só o proprietário
-  consegue, porque `Compras` é protegida.
+- A coluna `Item` é de texto livre: escreva o nome correto (de preferência igual a um item do `Modelo`).
+  Vazia = sem correlação. Vale para as próximas importações e também para as **compras já gravadas**:
+  ao editar a coluna `Item`, a coluna `Item` de `Compras` é atualizada na hora (setor e periodicidade não
+  mudam). Isso é feito pelo gatilho instalável `aoEditarCorrelacao`, criado pelo `setup()`, que roda como
+  o proprietário e por isso grava em `Compras` mesmo protegida. O `setup()` também aplica a correlação, e
+  dá para aplicar à mão pelo menu **Gastos → Aplicar correlação às compras antigas** (ou `aplicarCorrelacao()`).
 - **Um registro por descrição**: o app nunca acrescenta uma descrição que já existe (sem diferenciar
   maiúsculas, acentos e pontuação). Digitando uma repetida na coluna A, a edição é desfeita (gatilho
   `onEdit`); colando várias, as repetidas são removidas na hora, mantendo a que tem `Item` preenchido.
@@ -124,6 +125,12 @@ docs/                # SPA publicada no GitHub Pages
   Produtos sem código de barras (granel, açougue) vêm sem EAN. Os dois são gravados como texto.
 - Valores no formato `NN,NN`, sem `R$` (requer a planilha com localidade Brasil: Arquivo → Configurações).
 - Notas repetidas são detectadas pela chave de 44 dígitos e não são gravadas de novo.
+- **Itens repetidos na mesma nota** (o mesmo produto passado mais de uma vez no caixa: mesma `ChaveNFCe`,
+  `Descrição Nota` e `EAN`) viram **uma linha só**, com `Quantidade` e `Valor Total` somados e
+  `Valor Unitário` = total ÷ quantidade. Na importação isso já é feito antes de gravar (e a `Lista` recebe a
+  quantidade total); para as linhas já gravadas, o `setup()` junta, ou use o menu
+  **Gastos → Juntar itens repetidos da mesma nota** (`consolidarCompras()`). Produtos iguais em notas
+  diferentes continuam separados, e linhas sem `ChaveNFCe` não são mexidas.
 - Uma aba `Compras` em layout antigo é convertida automaticamente, mantendo os dados.
 - **Protegida**: só o proprietário da planilha edita a aba; os outros editores só visualizam. O app
   continua gravando porque o App da Web roda como o proprietário (*Executar como: Eu*). A proteção é
